@@ -32,6 +32,11 @@ const defaultProjectDirRoot = "/opt/dockercompose/"
 // It never equals a real hash, so the next plan shows an update with the reason.
 const driftPrefix = "drifted: "
 
+// failedHash replaces config_hash after a failed apply. Terraform saves the
+// state returned with a failed update, so without it the new configuration
+// would look deployed. Only a successful apply replaces it.
+const failedHash = "failed: last apply"
+
 var (
 	_ resource.Resource                = (*projectResource)(nil)
 	_ resource.ResourceWithConfigure   = (*projectResource)(nil)
@@ -156,7 +161,7 @@ func (r *projectResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 				Default:             booldefault.StaticBool(false),
 			},
 			"config_hash": schema.StringAttribute{
-				MarkdownDescription: "Hash of the inputs that define the deployment. After a refresh that found drift, it starts with `drifted:` and briefly names the differences; `drift` holds the details.",
+				MarkdownDescription: "Hash of the inputs that define the deployment. After a refresh that found drift, it starts with `drifted:` and briefly names the differences; `drift` holds the details. After a failed apply it is `failed: last apply` until an apply succeeds, so the next plan tries again.",
 				Computed:            true,
 			},
 			"drift": schema.StringAttribute{
@@ -306,6 +311,9 @@ func (r *projectResource) Update(ctx context.Context, req resource.UpdateRequest
 func (r *projectResource) apply(ctx context.Context, model *projectModel, diags *diag.Diagnostics) {
 	spec, _, d := specFromModel(ctx, *model)
 	diags.Append(d...)
+	model.ConfigHash = types.StringValue(failedHash)
+	model.Drift = types.StringNull()
+	model.Services = types.MapNull(types.StringType)
 	timeout, err := time.ParseDuration(model.WaitTimeout.ValueString())
 	if err != nil {
 		diags.AddAttributeError(path.Root("wait_timeout"), "Invalid duration", err.Error())
@@ -315,9 +323,6 @@ func (r *projectResource) apply(ctx context.Context, model *projectModel, diags 
 		return
 	}
 
-	model.ConfigHash = types.StringValue(spec.Hash())
-	model.Drift = types.StringNull()
-	model.Services = types.MapNull(types.StringType)
 	err = engine.Apply(ctx, spec, composeops.ApplyOptions{
 		WriteFiles:    model.WriteFiles.ValueBool(),
 		RemoveOrphans: model.RemoveOrphans.ValueBool(),
@@ -326,6 +331,8 @@ func (r *projectResource) apply(ctx context.Context, model *projectModel, diags 
 	})
 	if err != nil {
 		diags.AddError("Cannot deploy compose project", err.Error())
+	} else {
+		model.ConfigHash = types.StringValue(spec.Hash())
 	}
 
 	status, statusErr := engine.Status(ctx, spec, composeops.StatusOptions{})
@@ -376,6 +383,7 @@ func (r *projectResource) Read(ctx context.Context, req resource.ReadRequest, re
 	services, diags := types.MapValueFrom(ctx, types.StringType, status.Services)
 	resp.Diagnostics.Append(diags...)
 	state.Services = services
+	lastApplyFailed := state.ConfigHash.ValueString() == failedHash
 	if len(status.Drift) > 0 {
 		tflog.Info(ctx, "compose project drifted", map[string]any{"name": spec.Name, "drift": status.Drift})
 		state.ConfigHash = types.StringValue(driftPrefix + driftSummary(status.Drift))
@@ -383,6 +391,10 @@ func (r *projectResource) Read(ctx context.Context, req resource.ReadRequest, re
 	} else {
 		state.ConfigHash = types.StringValue(spec.Hash())
 		state.Drift = types.StringNull()
+	}
+	if lastApplyFailed {
+		// The host may look in sync even though the update never got through.
+		state.ConfigHash = types.StringValue(failedHash)
 	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }

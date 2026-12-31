@@ -211,6 +211,73 @@ func TestAccProject_networksOnlyNeedsAllResources(t *testing.T) {
 	})
 }
 
+// A failed update must stay visible until an apply succeeds: the next plan
+// retries it, or repairs the project after the configuration was reverted.
+func TestAccProject_failedUpdateIsPlannedAgain(t *testing.T) {
+	const (
+		good = `image = "busybox:1.37"`
+		// Nothing listens on this port, so the pull fails without a network.
+		unpullable = `image = "localhost:1/missing:latest"`
+		unhealthy  = good + `
+        healthcheck = { test = ["CMD", "false"], interval = "1s", retries = 1 }`
+	)
+	address := "dockercompose_project.test"
+	expect := func(action plancheck.ResourceActionType) resource.ConfigPlanChecks {
+		return resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(address, action)}}
+	}
+
+	for _, tt := range []struct {
+		name       string
+		broken     string
+		writeFiles bool
+	}{
+		{"unpullable image", unpullable, true},
+		{"unpullable image without files", unpullable, false},
+		{"unhealthy service", unhealthy, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			name := testProjectName()
+			dir := t.TempDir()
+			config := func(service string) string {
+				return fmt.Sprintf(`
+provider "dockercompose" {
+  local {}
+}
+
+resource "dockercompose_project" "test" {
+  name        = %[1]q
+  project_dir = %[2]q
+  write_files = %[3]t
+  compose = yamlencode({
+    services = {
+      app = {
+        command = ["sleep", "3600"]
+        %[4]s
+      }
+    }
+  })
+}
+`, name, dir, tt.writeFiles, service)
+			}
+			deployFails := regexp.MustCompile(`Cannot deploy compose project`)
+
+			resource.Test(t, resource.TestCase{
+				ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+				Steps: []resource.TestStep{
+					{Config: config(good)},
+					{Config: config(tt.broken), ExpectError: deployFails},
+					// Also after a refresh, the failure is not forgotten.
+					{Config: config(tt.broken), PlanOnly: true, ExpectNonEmptyPlan: true},
+					{Config: config(tt.broken), ExpectError: deployFails},
+					// Reverting has to repair whatever the failed update left behind.
+					{Config: config(good), ConfigPlanChecks: expect(plancheck.ResourceActionUpdate)},
+					{Config: config(good), ConfigPlanChecks: expect(plancheck.ResourceActionNoop)},
+				},
+			})
+		})
+	}
+}
+
 func TestAccProject_unknownEnvAtPlan(t *testing.T) {
 	name := testProjectName()
 	dir := t.TempDir()

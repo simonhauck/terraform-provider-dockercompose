@@ -112,7 +112,7 @@ services:
 
 ### Read-Only
 
-- `config_hash` (String) Hash of the inputs that define the deployment. After a refresh that found drift, it starts with `drifted:` and briefly names the differences; `drift` holds the details.
+- `config_hash` (String) Hash of the inputs that define the deployment. After a refresh that found drift, it starts with `drifted:` and briefly names the differences; `drift` holds the details. After a failed apply it is `failed: last apply` until an apply succeeds, so the next plan tries again.
 - `drift` (String) Details of the differences found during the last refresh, including a diff of a changed `compose.yaml`. Empty when the project is in sync. Drift makes the next plan propose an update.
 - `id` (String) The project name.
 - `services` (Map of String) State of each service's containers, for example `running` or `exited (0)`.
