@@ -52,3 +52,20 @@ resource "dockercompose_project" "networks_only" {
     }
   })
 }
+
+# Follow a floating tag: when "develop" points to a new image in the registry,
+# the next plan shows an update. The image is only pulled if it changed. Pin an
+# image by digest (image:tag@sha256:...) to keep it out of this.
+resource "dockercompose_project" "floating_tag" {
+  name                = "app-develop"
+  track_floating_tags = true
+
+  compose = yamlencode({
+    services = {
+      app = {
+        image   = "ghcr.io/example/app:develop"
+        restart = "unless-stopped"
+      }
+    }
+  })
+}

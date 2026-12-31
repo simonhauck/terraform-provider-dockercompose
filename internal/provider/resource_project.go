@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -60,6 +61,7 @@ type projectModel struct {
 	Wait                   types.Bool   `tfsdk:"wait"`
 	WaitTimeout            types.String `tfsdk:"wait_timeout"`
 	RemoveVolumesOnDestroy types.Bool   `tfsdk:"remove_volumes_on_destroy"`
+	TrackFloatingTags      types.Bool   `tfsdk:"track_floating_tags"`
 	ConfigHash             types.String `tfsdk:"config_hash"`
 	Drift                  types.String `tfsdk:"drift"`
 	Services               types.Map    `tfsdk:"services"`
@@ -155,6 +157,17 @@ func (r *projectResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 				Computed:            true,
 				Default:             booldefault.StaticBool(false),
 			},
+			// No default: null means the provider's setting, and existing projects
+			// do not get a plan entry when the provider is upgraded.
+			"track_floating_tags": schema.BoolAttribute{
+				MarkdownDescription: "Update services when their image tag points to a new image in the registry, for example `develop` or `18-alpine`. " +
+					"Applies to all services of the project, except images that are pinned by digest, built, or never pulled. " +
+					"Every refresh asks the registry for the current digest without pulling; the image is pulled on apply, and only if it changed. " +
+					"The provider cannot tell which tags are floating, so it checks exact versions such as `1.2.3` too: they normally stay the same, but some publishers rebuild them. " +
+					"The machine running Terraform must be able to reach the registry. Registries that require authentication are not supported yet. " +
+					"Defaults to the provider's `track_floating_tags`. When `false`, an image the host already has is never updated.",
+				Optional: true,
+			},
 			"config_hash": schema.StringAttribute{
 				MarkdownDescription: "Hash of the inputs that define the deployment. After a refresh that found drift, it starts with `drifted:` and briefly names the differences; `drift` holds the details.",
 				Computed:            true,
@@ -236,6 +249,7 @@ func (r *projectResource) ModifyPlan(ctx context.Context, req resource.ModifyPla
 		plan.ConfigHash = types.StringUnknown()
 	}
 
+	checkImages := known && r.tracksFloatingTags(plan)
 	if req.State.Raw.IsNull() {
 		plan.Drift = types.StringNull()
 	} else {
@@ -252,6 +266,10 @@ func (r *projectResource) ModifyPlan(ctx context.Context, req resource.ModifyPla
 		if plan.Drift.IsUnknown() {
 			plan.Drift = types.StringNull()
 		}
+		// Nothing to check again when the project does not change.
+		if plan.ConfigHash.Equal(state.ConfigHash) && plan.TrackFloatingTags.Equal(state.TrackFloatingTags) {
+			checkImages = false
+		}
 		if !plan.ConfigHash.Equal(state.ConfigHash) {
 			plan.Services = types.MapUnknown(types.StringType)
 			if state.Drift.IsNull() || state.Drift.ValueString() == "" {
@@ -259,6 +277,12 @@ func (r *projectResource) ModifyPlan(ctx context.Context, req resource.ModifyPla
 			} else {
 				plan.Drift = types.StringUnknown()
 			}
+		}
+	}
+	if checkImages {
+		if err := composeops.CheckImageAccess(ctx, spec); err != nil {
+			addImageError(&resp.Diagnostics, err)
+			return
 		}
 	}
 	resp.Diagnostics.Append(resp.Plan.Set(ctx, &plan)...)
@@ -270,7 +294,11 @@ func (r *projectResource) Create(ctx context.Context, req resource.CreateRequest
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	r.apply(ctx, &plan, &resp.Diagnostics)
+	outdated, ok := r.outdatedImages(ctx, plan, &resp.Diagnostics)
+	if !ok {
+		return // nothing was created
+	}
+	r.apply(ctx, &plan, outdated, &resp.Diagnostics)
 	// Set state even after a failed apply: Terraform then taints the resource
 	// and replaces it next time, instead of losing track of the containers.
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
@@ -281,6 +309,13 @@ func (r *projectResource) Update(ctx context.Context, req resource.UpdateRequest
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	// Before touching the host, so that a failed lookup leaves everything,
+	// including the state, as it was.
+	outdated, ok := r.outdatedImages(ctx, plan, &resp.Diagnostics)
+	if !ok {
 		return
 	}
 
@@ -298,12 +333,56 @@ func (r *projectResource) Update(ctx context.Context, req resource.UpdateRequest
 		}
 	}
 
-	r.apply(ctx, &plan, &resp.Diagnostics)
+	r.apply(ctx, &plan, outdated, &resp.Diagnostics)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 
+// tracksFloatingTags resolves the project's setting against the provider's
+// default. The default is not written to the state, so changing it applies to
+// existing projects right away.
+func (r *projectResource) tracksFloatingTags(model projectModel) bool {
+	if model.TrackFloatingTags.IsNull() {
+		return r.data != nil && r.data.trackFloatingTags
+	}
+	return model.TrackFloatingTags.ValueBool()
+}
+
+// outdatedImages returns the images to pull again if the project tracks image
+// tags. It reports false after adding an error.
+func (r *projectResource) outdatedImages(ctx context.Context, model projectModel, diags *diag.Diagnostics) ([]string, bool) {
+	if !r.tracksFloatingTags(model) {
+		return nil, true
+	}
+	spec, _, d := specFromModel(ctx, model)
+	diags.Append(d...)
+	if d.HasError() {
+		return nil, false
+	}
+	engine := r.engine(ctx, diags)
+	if engine == nil {
+		return nil, false
+	}
+	outdated, err := engine.OutdatedImages(ctx, spec)
+	if err != nil {
+		addImageError(diags, err)
+		return nil, false
+	}
+	return outdated, true
+}
+
+func addImageError(diags *diag.Diagnostics, err error) {
+	if errors.Is(err, composeops.ErrImageAuthRequired) {
+		diags.AddAttributeError(path.Root("track_floating_tags"), "Image registry requires authentication",
+			fmt.Sprintf("%s.\n\ntrack_floating_tags only supports images that can be pulled without credentials; "+
+				"registry authentication is not supported yet. Check the image name, pin this image by digest "+
+				"(image:tag@sha256:...), or set track_floating_tags = false for this project.", err))
+		return
+	}
+	diags.AddAttributeError(path.Root("track_floating_tags"), "Cannot check for image updates", err.Error())
+}
+
 // apply brings the project up and records the result in model.
-func (r *projectResource) apply(ctx context.Context, model *projectModel, diags *diag.Diagnostics) {
+func (r *projectResource) apply(ctx context.Context, model *projectModel, pullImages []string, diags *diag.Diagnostics) {
 	spec, _, d := specFromModel(ctx, *model)
 	diags.Append(d...)
 	timeout, err := time.ParseDuration(model.WaitTimeout.ValueString())
@@ -323,6 +402,7 @@ func (r *projectResource) apply(ctx context.Context, model *projectModel, diags 
 		RemoveOrphans: model.RemoveOrphans.ValueBool(),
 		Wait:          model.Wait.ValueBool(),
 		WaitTimeout:   timeout,
+		PullImages:    pullImages,
 	})
 	if err != nil {
 		diags.AddError("Cannot deploy compose project", err.Error())
@@ -362,7 +442,10 @@ func (r *projectResource) Read(ctx context.Context, req resource.ReadRequest, re
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	status, err := engine.Status(ctx, spec, composeops.StatusOptions{CheckFiles: state.WriteFiles.ValueBool()})
+	status, err := engine.Status(ctx, spec, composeops.StatusOptions{
+		CheckFiles:        state.WriteFiles.ValueBool(),
+		TrackFloatingTags: r.tracksFloatingTags(state),
+	})
 	if err != nil {
 		resp.Diagnostics.AddError("Cannot read compose project", err.Error())
 		return

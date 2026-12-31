@@ -15,7 +15,7 @@ The first two resources deploy the same project: one writes the compose content 
 `compose.yaml`. A plain compose file lets dependency tools such as
 [Renovate](https://docs.renovatebot.com/modules/manager/docker-compose/) keep its image tags up to date.
 The third resource shows a compose file that only manages a network: `all_resources` keeps resources
-that no service references.
+that no service references. The fourth follows a floating image tag with `track_floating_tags`.
 
 {{ tffile "examples/resources/dockercompose_project/resource.tf" }}
 
