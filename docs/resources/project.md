@@ -18,7 +18,7 @@ The first two resources deploy the same project: one writes the compose content 
 `compose.yaml`. A plain compose file lets dependency tools such as
 [Renovate](https://docs.renovatebot.com/modules/manager/docker-compose/) keep its image tags up to date.
 The third resource shows a compose file that only manages a network: `all_resources` keeps resources
-that no service references.
+that no service references. The fourth follows a floating image tag with `track_floating_tags`.
 
 ```terraform
 resource "random_password" "db" {
@@ -75,6 +75,23 @@ resource "dockercompose_project" "networks_only" {
     }
   })
 }
+
+# Follow a floating tag: when "develop" points to a new image in the registry,
+# the next plan shows an update. The image is only pulled if it changed. Pin an
+# image by digest (image:tag@sha256:...) to keep it out of this.
+resource "dockercompose_project" "floating_tag" {
+  name                = "app-develop"
+  track_floating_tags = true
+
+  compose = yamlencode({
+    services = {
+      app = {
+        image   = "ghcr.io/example/app:develop"
+        restart = "unless-stopped"
+      }
+    }
+  })
+}
 ```
 
 `compose.yaml`:
@@ -106,6 +123,7 @@ services:
 - `project_dir` (String) Absolute project directory on the Docker host. Defaults to `/opt/dockercompose/<name>`. The compose file and `.env` are mirrored here when `write_files` is set, so `docker compose` works on the host.
 - `remove_orphans` (Boolean) Remove containers of services no longer in the compose file. Defaults to `true`.
 - `remove_volumes_on_destroy` (Boolean) Also remove named volumes when the project is destroyed. Defaults to `false`.
+- `track_floating_tags` (Boolean) Update services when their image tag points to a new image in the registry, for example `develop` or `18-alpine`. Applies to all services of the project, except images that are pinned by digest, built, or never pulled. Every refresh asks the registry for the current digest without pulling; the image is pulled on apply, and only if it changed. The provider cannot tell which tags are floating, so it checks exact versions such as `1.2.3` too: they normally stay the same, but some publishers rebuild them. The machine running Terraform must be able to reach the registry. Registries that require authentication are not supported yet. Defaults to the provider's `track_floating_tags`. When `false`, an image the host already has is never updated.
 - `wait` (Boolean) Wait until services are running or healthy, like `docker compose up --wait`. Defaults to `true`.
 - `wait_timeout` (String) Maximum time to wait, as a Go duration such as `90s` or `5m`. Defaults to `5m`.
 - `write_files` (Boolean) Mirror `compose.yaml` and `.env` into `project_dir`. Defaults to `true`.

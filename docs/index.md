@@ -26,6 +26,14 @@ provider "dockercompose" {
   }
 }
 
+# Follow floating image tags such as "develop" or "18-alpine" in all projects.
+# A project can opt out with track_floating_tags = false.
+provider "dockercompose" {
+  alias               = "tracking"
+  track_floating_tags = true
+  local {}
+}
+
 # Docker daemon on the machine running Terraform (DOCKER_HOST or the default socket).
 provider "dockercompose" {
   alias = "local"
@@ -42,6 +50,7 @@ provider "dockercompose" {
 - `ssh` (Block, Optional) Connect to a remote Docker host over SSH. The provider uses its own SSH client: credentials stay in memory and no `ssh` binary is needed.
 
 The Docker socket is reached through SSH stream-local forwarding, so the server must allow it (`AllowTcpForwarding` set to `yes` or `local`, the OpenSSH default). Project files are written over SFTP. (see [below for nested schema](#nestedblock--ssh))
+- `track_floating_tags` (Boolean) Default for `track_floating_tags` of all projects that do not set it themselves. Defaults to `false`.
 
 <a id="nestedblock--local"></a>
 ### Nested Schema for `local`

@@ -57,6 +57,8 @@ type ApplyOptions struct {
 	// Wait blocks until all services are running or healthy, up to WaitTimeout.
 	Wait        bool
 	WaitTimeout time.Duration
+	// PullImages are pulled even if the host has them, see OutdatedImages.
+	PullImages []string
 }
 
 // Apply converges the Docker host to the spec, like `docker compose up -d`.
@@ -66,6 +68,7 @@ func (e *Engine) Apply(ctx context.Context, spec Spec, opts ApplyOptions) error 
 	if err != nil {
 		return err
 	}
+	forcePull(project, opts.PullImages)
 	if opts.WriteFiles {
 		if err := e.writeFiles(ctx, spec); err != nil {
 			return err
@@ -150,6 +153,9 @@ type Status struct {
 type StatusOptions struct {
 	// CheckFiles compares the mirrored files with the spec.
 	CheckFiles bool
+	// TrackFloatingTags compares running images with what their tags point to in
+	// the registry.
+	TrackFloatingTags bool
 }
 
 // Status inspects the project's containers and resources and reports drift
@@ -224,6 +230,14 @@ func (e *Engine) Status(ctx context.Context, spec Spec, opts StatusOptions) (Sta
 				status.Drift = append(status.Drift, fmt.Sprintf("service %s container %s is %s", name, c.Name, describeState(c)))
 			}
 		}
+	}
+
+	if opts.TrackFloatingTags {
+		drift, err := e.imageDrift(ctx, project, byService)
+		if err != nil {
+			return Status{}, err
+		}
+		status.Drift = append(status.Drift, drift...)
 	}
 
 	if opts.CheckFiles {

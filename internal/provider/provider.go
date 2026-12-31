@@ -34,6 +34,8 @@ func New(version string) func() provider.Provider {
 type providerModel struct {
 	Local *localModel `tfsdk:"local"`
 	SSH   *sshModel   `tfsdk:"ssh"`
+
+	TrackFloatingTags types.Bool `tfsdk:"track_floating_tags"`
 }
 
 type localModel struct {
@@ -86,6 +88,12 @@ func (p *dockerComposeProvider) Schema(_ context.Context, _ provider.SchemaReque
 		MarkdownDescription: "Deploys Docker Compose projects to local or remote (SSH) Docker hosts. " +
 			"Compose runs in-process, so the machine running Terraform needs no `docker`, `docker compose` or `ssh` binary.\n\n" +
 			"Without a connection block, the provider connects like `local {}`.",
+		Attributes: map[string]schema.Attribute{
+			"track_floating_tags": schema.BoolAttribute{
+				MarkdownDescription: "Default for `track_floating_tags` of all projects that do not set it themselves. Defaults to `false`.",
+				Optional:            true,
+			},
+		},
 		Blocks: map[string]schema.Block{
 			"local": schema.SingleNestedBlock{
 				MarkdownDescription: "Connect to a Docker daemon reachable from the machine running Terraform.",
@@ -184,7 +192,7 @@ func (p *dockerComposeProvider) Configure(ctx context.Context, req provider.Conf
 		}
 	}
 
-	data := &providerData{connect: connect}
+	data := &providerData{connect: connect, trackFloatingTags: cfg.TrackFloatingTags.ValueBool()}
 	resp.ResourceData = data
 	resp.DataSourceData = data
 }
@@ -203,6 +211,8 @@ func (p *dockerComposeProvider) DataSources(_ context.Context) []func() datasour
 // connection opens on first use, so planning new resources needs no host.
 type providerData struct {
 	connect func(context.Context) (*connection.Connection, error)
+	// trackFloatingTags applies to projects that do not set it.
+	trackFloatingTags bool
 
 	once   sync.Once
 	engine *composeops.Engine

@@ -16,6 +16,8 @@ import (
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 	"github.com/hashicorp/terraform-plugin-testing/tfjsonpath"
 	"github.com/moby/moby/client"
+
+	"github.com/simonhauck/terraform-provider-dockercompose/internal/registrytest"
 )
 
 func projectConfig(name, dir, greeting string) string {
@@ -342,6 +344,145 @@ resource "dockercompose_project" "test" {
 `,
 				PlanOnly:    true,
 				ExpectError: regexp.MustCompile(`Invalid compose project`),
+			},
+		},
+	})
+}
+
+func TestAccProject_trackFloatingTags(t *testing.T) {
+	reg := registrytest.Start(t)
+	docker, err := client.New(client.FromEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { docker.Close() }) //nolint:errcheck // test cleanup
+	reg.Push(t, docker, "busybox:1.36", "app:v1")
+	reg.Push(t, docker, "busybox:1.37", "app:v2")
+	reg.Retag(t, "app", "v1", "develop")
+
+	name := testProjectName()
+	dir := t.TempDir()
+	address := "dockercompose_project.test"
+	config := func(arg string) string {
+		return fmt.Sprintf(`
+provider "dockercompose" {
+  local {}
+}
+
+resource "dockercompose_project" "test" {
+  name        = %[1]q
+  project_dir = %[2]q
+  %[3]s
+  compose = yamlencode({
+    services = {
+      app = {
+        image   = "%[4]s/app:develop"
+        command = ["sleep", "3600"]
+      }
+    }
+  })
+}
+`, name, dir, arg, reg.Host)
+	}
+	const track = "track_floating_tags = true"
+	expect := func(action plancheck.ResourceActionType) resource.ConfigPlanChecks {
+		return resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(address, action)}}
+	}
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{Config: config(track)},
+			{Config: config(track), ConfigPlanChecks: expect(plancheck.ResourceActionNoop)},
+			// The tag moves: the next apply updates, and the one after is clean.
+			{
+				PreConfig:        func() { reg.Retag(t, "app", "v2", "develop") },
+				Config:           config(track),
+				ConfigPlanChecks: expect(plancheck.ResourceActionUpdate),
+				ConfigStateChecks: []statecheck.StateCheck{
+					statecheck.ExpectKnownValue(address, tfjsonpath.New("drift"), knownvalue.Null()),
+				},
+			},
+			{Config: config(track), ConfigPlanChecks: expect(plancheck.ResourceActionNoop)},
+			// The registry starts to demand credentials: a clear error ...
+			{
+				PreConfig:   func() { reg.SetPrivate(true) },
+				Config:      config(track),
+				ExpectError: regexp.MustCompile(`Image registry requires authentication`),
+			},
+			// ... that turning tracking off resolves.
+			{Config: config(""), ConfigPlanChecks: expect(plancheck.ResourceActionUpdate)},
+			{Config: config(""), ConfigPlanChecks: expect(plancheck.ResourceActionNoop)},
+			// Turning it on again fails during plan.
+			{
+				Config:      config(track),
+				PlanOnly:    true,
+				ExpectError: regexp.MustCompile(`Image registry requires authentication`),
+			},
+		},
+	})
+}
+
+func TestAccProject_trackFloatingTagsProviderDefault(t *testing.T) {
+	reg := registrytest.Start(t)
+	docker, err := client.New(client.FromEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { docker.Close() }) //nolint:errcheck // test cleanup
+	reg.Push(t, docker, "busybox:1.36", "app:v1")
+	reg.Push(t, docker, "busybox:1.37", "app:v2")
+	reg.Retag(t, "app", "v1", "develop")
+
+	name := testProjectName()
+	dir := t.TempDir()
+	address := "dockercompose_project.test"
+	config := func(providerArg, projectArg string) string {
+		return fmt.Sprintf(`
+provider "dockercompose" {
+  %[3]s
+  local {}
+}
+
+resource "dockercompose_project" "test" {
+  name        = %[1]q
+  project_dir = %[2]q
+  %[4]s
+  compose = yamlencode({
+    services = {
+      app = {
+        image   = "%[5]s/app:develop"
+        command = ["sleep", "3600"]
+      }
+    }
+  })
+}
+`, name, dir, providerArg, projectArg, reg.Host)
+	}
+	const on, off = "track_floating_tags = true", "track_floating_tags = false"
+	expect := func(action plancheck.ResourceActionType) resource.ConfigPlanChecks {
+		return resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(address, action)}}
+	}
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{Config: config("", "")},
+			// Off by default: a moved tag changes nothing.
+			{
+				PreConfig:        func() { reg.Retag(t, "app", "v2", "develop") },
+				Config:           config("", ""),
+				ConfigPlanChecks: expect(plancheck.ResourceActionNoop),
+			},
+			// The provider setting reaches a project that already exists.
+			{Config: config(on, ""), ConfigPlanChecks: expect(plancheck.ResourceActionUpdate)},
+			{Config: config(on, ""), ConfigPlanChecks: expect(plancheck.ResourceActionNoop)},
+			// The project's own setting wins.
+			{Config: config(on, off)},
+			{
+				PreConfig:        func() { reg.Retag(t, "app", "v1", "develop") },
+				Config:           config(on, off),
+				ConfigPlanChecks: expect(plancheck.ResourceActionNoop),
 			},
 		},
 	})
