@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.4.0](https://github.com/simonhauck/terraform-provider-dockercompose/compare/v0.3.1...v0.4.0) (2027-01-01)
+
+
+### ⚠ BREAKING CHANGES
+
+* env is no longer sensitive as a whole. Before upgrading, wrap secrets that Terraform does not mark in sensitive(), such as variables without sensitive = true and secrets written directly in the configuration. Do not use random_id for secrets, use random_password or random_bytes.
+
+### Features
+
+* show env changes in plans ([#28](https://github.com/simonhauck/terraform-provider-dockercompose/issues/28)) ([90b6a20](https://github.com/simonhauck/terraform-provider-dockercompose/commit/90b6a20b995ea71c391eab8c67afcc0e39b211d5))
+
 ## [0.3.1](https://github.com/simonhauck/terraform-provider-dockercompose/compare/v0.3.0...v0.3.1) (2027-01-01)
 
 
