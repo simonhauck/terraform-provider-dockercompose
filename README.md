@@ -12,7 +12,7 @@ It is built for setups like Terraform Cloud (HCP Terraform) runners. Those runne
 
 - **Nothing to install on the runner.** Compose runs inside the provider (using the official Docker Compose Go SDK) and talks to the Docker Engine API. You don't need `docker`, `docker compose` or `ssh` on the machine running Terraform.
 - **SSH keys stay in memory.** Pass the private key and host key as attributes, for example from another resource or remote state. There's no key file to write before `plan`, and the host key is verified.
-- **Inline configuration.** The compose content and its variables are ordinary attributes. Reference other resources' outputs directly, including secrets that are generated in the same run.
+- **Inline configuration.** The compose content and its variables are ordinary attributes. Reference other resources' outputs directly, including secrets that are generated in the same run. Plans show which variables change and hide the sensitive ones.
 - **Your compose files, unchanged.** Write the compose file as HCL with `yamlencode()`, or read an existing `compose.yaml` with `file()`. The second option lets tools like Renovate keep image tags up to date.
 - **Easy to debug on the server.** The compose file and `.env` are copied into a project directory on the host, so `docker compose ps`, `logs` and similar commands work there as usual. Moving away from the provider is just `docker compose up` in that directory.
 - **Drift detection.** Stopped or missing containers, networks and volumes, and hand-edited files show up in the next `plan`, with a diff of changed compose file lines.

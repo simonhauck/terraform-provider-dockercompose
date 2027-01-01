@@ -123,7 +123,7 @@ func TestEngine_lifecycle(t *testing.T) {
 		t.Errorf("file drift has no compose diff:\n%s", drift)
 	}
 
-	// The .env file is drift too, but its contents must never be exposed.
+	// The .env file is drift too, but its values must never be exposed.
 	if err := os.WriteFile(spec.EnvPath(), []byte("GREETING='secret-value'\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -132,11 +132,11 @@ func TestEngine_lifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	envDrift := strings.Join(status.Drift, "\n")
-	if !strings.Contains(envDrift, ".env was modified (contents are sensitive)") {
-		t.Errorf("env drift is not marked sensitive:\n%s", envDrift)
+	if !strings.Contains(envDrift, ".env was modified (changed: GREETING)") {
+		t.Errorf("env drift does not name the changed variable:\n%s", envDrift)
 	}
 	if strings.Contains(envDrift, "secret-value") {
-		t.Errorf("env drift leaks the file contents:\n%s", envDrift)
+		t.Errorf("env drift leaks a value:\n%s", envDrift)
 	}
 
 	if err := engine.Destroy(ctx, spec, DestroyOptions{RemoveFiles: true}); err != nil {

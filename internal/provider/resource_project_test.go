@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -346,6 +347,70 @@ resource "dockercompose_project" "test" {
 			})
 		})
 	}
+}
+
+// Terraform hides only the env values that are marked as sensitive, including
+// strings built from them. Planning is enough, so no container is started.
+func TestAccProject_envSensitivity(t *testing.T) {
+	resource.ParallelTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config: fmt.Sprintf(`
+provider "dockercompose" {
+  local {}
+}
+
+variable "password" {
+  type      = string
+  default   = "hunter2"
+  sensitive = true
+}
+
+resource "dockercompose_project" "test" {
+  name        = %[1]q
+  project_dir = %[2]q
+  compose = yamlencode({
+    services = { app = { image = "busybox:1.37" } }
+  })
+  env = {
+    LEVEL    = "info"
+    PASSWORD = var.password
+    URL      = "postgres://app:${var.password}@db/app"
+  }
+}
+`, testProjectName(), t.TempDir()),
+				PlanOnly:           true,
+				ExpectNonEmptyPlan: true,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PostApplyPostRefresh: []plancheck.PlanCheck{
+						expectSensitiveEnv{"dockercompose_project.test", map[string]any{"PASSWORD": true, "URL": true}},
+					},
+				},
+			},
+		},
+	})
+}
+
+// expectSensitiveEnv checks exactly which env values a plan hides.
+// plancheck.ExpectSensitiveValue cannot assert that a value is shown.
+type expectSensitiveEnv struct {
+	address string
+	want    map[string]any
+}
+
+func (e expectSensitiveEnv) CheckPlan(_ context.Context, req plancheck.CheckPlanRequest, resp *plancheck.CheckPlanResponse) {
+	for _, rc := range req.Plan.ResourceChanges {
+		if rc.Address != e.address {
+			continue
+		}
+		sensitive, _ := rc.Change.AfterSensitive.(map[string]any)
+		if got := sensitive["env"]; !reflect.DeepEqual(got, e.want) {
+			resp.Error = fmt.Errorf("sensitive env values = %v, want %v", got, e.want)
+		}
+		return
+	}
+	resp.Error = fmt.Errorf("%s is not in the plan", e.address)
 }
 
 func TestAccProject_unknownEnvAtPlan(t *testing.T) {

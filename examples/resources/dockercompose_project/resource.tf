@@ -14,13 +14,17 @@ resource "dockercompose_project" "inline" {
         restart = "unless-stopped"
         environment = {
           POSTGRES_PASSWORD = "$${DB_PASSWORD}"
+          TZ                = "$${TIMEZONE}"
         }
         volumes = ["./data:/var/lib/postgresql/data"]
       }
     }
   })
 
+  # Plans show TIMEZONE and hide DB_PASSWORD, because random_password marks its
+  # result as sensitive. Wrap other secrets in sensitive().
   env = {
+    TIMEZONE    = "Europe/Berlin"
     DB_PASSWORD = random_password.db.result
   }
 }

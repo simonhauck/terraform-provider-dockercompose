@@ -36,4 +36,8 @@ Import reads the compose content and env back from the files mirrored into
 `project_dir`, so the project must have been deployed with `write_files`
 enabled. A project that has no containers, such as a networks-only project,
 cannot be imported yet because discovery relies on container labels.
+
+The files do not say which values are secret. Until the first apply after the
+import, `terraform state show` prints all imported `env` values. Plans already
+hide the values that the configuration marks as sensitive.
 {{- end }}
