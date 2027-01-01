@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.1](https://github.com/simonhauck/terraform-provider-dockercompose/compare/v0.3.0...v0.3.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* find networks and volumes that only match by name ([#22](https://github.com/simonhauck/terraform-provider-dockercompose/issues/22)) ([270c1ba](https://github.com/simonhauck/terraform-provider-dockercompose/commit/270c1badbb5cb114018ae6fe5534cedd1ef04566))
+
 ## [0.3.0](https://github.com/simonhauck/terraform-provider-dockercompose/compare/v0.2.0...v0.3.0) (2027-01-01)
 
 
