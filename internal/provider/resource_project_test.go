@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -196,6 +197,68 @@ func TestAccProject_networksOnly(t *testing.T) {
 				Config: networksOnlyConfig(name, dir, true),
 				ConfigStateChecks: []statecheck.StateCheck{
 					statecheck.ExpectKnownValue(address, tfjsonpath.New("services"), knownvalue.MapSizeExact(0)),
+				},
+			},
+		},
+	})
+}
+
+// A network and volume that exist by name without compose labels are reused by
+// compose, so the plan after apply (checked by the framework) must be empty.
+func TestAccProject_adoptedResources(t *testing.T) {
+	name := testProjectName()
+	address := "dockercompose_project.test"
+	docker, err := client.New(client.FromEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { docker.Close() }) //nolint:errcheck // test cleanup
+	config := fmt.Sprintf(`
+provider "dockercompose" {
+  local {}
+}
+
+resource "dockercompose_project" "test" {
+  name        = %[1]q
+  project_dir = %[2]q
+  compose = yamlencode({
+    services = {
+      app = {
+        image    = "busybox:1.37"
+        init     = true
+        command  = ["sleep", "3600"]
+        networks = ["net"]
+        volumes  = ["data:/data"]
+      }
+    }
+    networks = { net = { name = "%[1]s-net" } }
+    volumes  = { data = { name = "%[1]s-data" } }
+  })
+}
+`, name, t.TempDir())
+
+	resource.ParallelTest(t, resource.TestCase{
+		PreCheck: func() {
+			if _, err := docker.NetworkCreate(t.Context(), name+"-net", client.NetworkCreateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			// Cleanups run after the framework has destroyed the project.
+			t.Cleanup(func() {
+				_, _ = docker.NetworkRemove(context.Background(), name+"-net", client.NetworkRemoveOptions{}) //nolint:usetesting
+			})
+			if _, err := docker.VolumeCreate(t.Context(), client.VolumeCreateOptions{Name: name + "-data"}); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				_, _ = docker.VolumeRemove(context.Background(), name+"-data", client.VolumeRemoveOptions{}) //nolint:usetesting
+			})
+		},
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config: config,
+				ConfigStateChecks: []statecheck.StateCheck{
+					statecheck.ExpectKnownValue(address, tfjsonpath.New("drift"), knownvalue.Null()),
 				},
 			},
 		},
