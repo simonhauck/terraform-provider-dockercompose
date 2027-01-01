@@ -4,6 +4,7 @@ package registrytest
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -81,7 +82,39 @@ func Start(t *testing.T) *Registry {
 	}))
 	t.Cleanup(server.Close)
 	r.Host = strings.TrimPrefix(server.URL, "http://")
+	// Cleanups run last-in first-out, so the test's projects are gone by then.
+	t.Cleanup(func() { r.removeImages(t) })
 	return r
+}
+
+// removeImages removes the tags that deployments pulled from this registry.
+// Its port is random, so they would otherwise pile up on the daemon.
+func (r *Registry) removeImages(t *testing.T) {
+	t.Helper()
+	ctx := context.WithoutCancel(t.Context()) // already cancelled when cleanups run
+	docker, err := client.New(client.FromEnv)
+	if err != nil {
+		t.Errorf("cleanup: %v", err)
+		return
+	}
+	defer docker.Close() //nolint:errcheck // test cleanup
+	images, err := docker.ImageList(ctx, client.ImageListOptions{
+		Filters: client.Filters{}.Add("reference", r.Host+"/*"),
+	})
+	if err != nil {
+		t.Errorf("cleanup: listing images of %s: %v", r.Host, err)
+		return
+	}
+	for _, image := range images.Items {
+		for _, tag := range image.RepoTags {
+			if !strings.HasPrefix(tag, r.Host+"/") {
+				continue
+			}
+			if _, err := docker.ImageRemove(ctx, tag, client.ImageRemoveOptions{}); err != nil {
+				t.Errorf("cleanup: removing image %s: %v", tag, err)
+			}
+		}
+	}
 }
 
 // SetPrivate makes the registry demand credentials, or stop doing so.

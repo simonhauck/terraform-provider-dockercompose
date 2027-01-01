@@ -20,6 +20,9 @@ import (
 	"github.com/simonhauck/terraform-provider-dockercompose/internal/registrytest"
 )
 
+// projectConfig deploys one service. Test services set init, because
+// without it the command runs as PID 1 and ignores SIGTERM, so every
+// stop waits out the 10s timeout.
 func projectConfig(name, dir, greeting string) string {
 	return fmt.Sprintf(`
 provider "dockercompose" {
@@ -33,6 +36,7 @@ resource "dockercompose_project" "test" {
     services = {
       app = {
         image   = "busybox:1.37"
+        init    = true
         command = ["sh", "-c", "echo $$GREETING; sleep 3600"]
         environment = { GREETING = "$${GREETING}" }
       }
@@ -77,7 +81,7 @@ func TestAccProject_lifecycle(t *testing.T) {
 	dir := t.TempDir()
 	address := "dockercompose_project.test"
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -164,7 +168,7 @@ func TestAccProject_networksOnly(t *testing.T) {
 	dir := t.TempDir()
 	address := "dockercompose_project.test"
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -201,7 +205,7 @@ func TestAccProject_networksOnly(t *testing.T) {
 func TestAccProject_networksOnlyNeedsAllResources(t *testing.T) {
 	name := testProjectName()
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -253,6 +257,7 @@ resource "dockercompose_project" "test" {
   compose = yamlencode({
     services = {
       app = {
+        init    = true
         command = ["sleep", "3600"]
         %[4]s
       }
@@ -263,7 +268,7 @@ resource "dockercompose_project" "test" {
 			}
 			deployFails := regexp.MustCompile(`Cannot deploy compose project`)
 
-			resource.Test(t, resource.TestCase{
+			resource.ParallelTest(t, resource.TestCase{
 				ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 				Steps: []resource.TestStep{
 					{Config: config(good)},
@@ -284,7 +289,7 @@ func TestAccProject_unknownEnvAtPlan(t *testing.T) {
 	name := testProjectName()
 	dir := t.TempDir()
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -306,6 +311,7 @@ resource "dockercompose_project" "test" {
     services = {
       app = {
         image       = "busybox:1.37"
+        init        = true
         command     = ["sleep", "3600"]
         environment = { SECRET = "$${SECRET}" }
       }
@@ -327,7 +333,7 @@ resource "dockercompose_project" "test" {
 }
 
 func TestAccProject_invalidComposeFailsAtPlan(t *testing.T) {
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
@@ -377,6 +383,7 @@ resource "dockercompose_project" "test" {
     services = {
       app = {
         image   = "%[4]s/app:develop"
+        init    = true
         command = ["sleep", "3600"]
       }
     }
@@ -389,7 +396,7 @@ resource "dockercompose_project" "test" {
 		return resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(address, action)}}
 	}
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{Config: config(track)},
@@ -452,6 +459,7 @@ resource "dockercompose_project" "test" {
     services = {
       app = {
         image   = "%[5]s/app:develop"
+        init    = true
         command = ["sleep", "3600"]
       }
     }
@@ -464,7 +472,7 @@ resource "dockercompose_project" "test" {
 		return resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(address, action)}}
 	}
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{Config: config("", "")},
@@ -586,7 +594,7 @@ func TestAccProject_exampleComposeFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
