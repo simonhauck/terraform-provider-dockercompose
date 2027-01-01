@@ -4,10 +4,12 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/docker/compose/v5/pkg/api"
 	"github.com/moby/moby/client"
 
 	"github.com/simonhauck/terraform-provider-dockercompose/internal/connection"
@@ -261,4 +263,130 @@ func projectNetworkID(t *testing.T, conn *connection.Connection, project, networ
 		t.Fatalf("want 1 network for %s/%s, got %v", project, network, names)
 	}
 	return res.Items[0].ID
+}
+
+// createNetwork creates a network outside compose and removes it with the test.
+func createNetwork(t *testing.T, conn *connection.Connection, name string, labels map[string]string) string {
+	t.Helper()
+	res, err := conn.Docker.NetworkCreate(t.Context(), name, client.NetworkCreateOptions{Labels: labels})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = conn.Docker.NetworkRemove(context.Background(), res.ID, client.NetworkRemoveOptions{}) //nolint:usetesting
+	})
+	return res.ID
+}
+
+// createVolume creates a volume outside compose and removes it with the test.
+func createVolume(t *testing.T, conn *connection.Connection, name string, labels map[string]string) {
+	t.Helper()
+	if _, err := conn.Docker.VolumeCreate(t.Context(), client.VolumeCreateOptions{Name: name, Labels: labels}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = conn.Docker.VolumeRemove(context.Background(), name, client.VolumeRemoveOptions{}) //nolint:usetesting
+	})
+}
+
+// resourceSpec declares one network and one volume with the given names.
+func resourceSpec(t *testing.T, project, network, volume string) Spec {
+	return Spec{
+		Name: project,
+		Compose: fmt.Sprintf(`
+services:
+  app:
+    image: busybox:1.37
+    init: true
+    command: ["sleep", "3600"]
+    networks: [net]
+    volumes: ["data:/data"]
+networks:
+  net:
+    name: %q
+volumes:
+  data:
+    name: %q
+`, network, volume),
+		ProjectDir: t.TempDir(),
+	}
+}
+
+func TestEngine_adoptsUnlabelledResources(t *testing.T) {
+	t.Parallel()
+	engine, conn := newTestEngine(t)
+	ctx := t.Context()
+	name := fmt.Sprintf("tfdc-adopt-%d", time.Now().UnixNano())
+	// Registered first, so they are removed after the project's containers.
+	createNetwork(t, conn, name+"-net", nil)
+	createVolume(t, conn, name+"-data", nil)
+	spec := resourceSpec(t, name, name+"-net", name+"-data")
+	t.Cleanup(func() {
+		_ = engine.Destroy(context.Background(), spec, DestroyOptions{}) //nolint:usetesting
+	})
+
+	if err := engine.Apply(ctx, spec, ApplyOptions{WriteFiles: true, Wait: true, WaitTimeout: 2 * time.Minute}); err != nil {
+		t.Fatal(err)
+	}
+	status, err := engine.Status(ctx, spec, StatusOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !status.Exists || len(status.Drift) != 0 {
+		t.Fatalf("after apply: want in sync, got %+v", status)
+	}
+
+	// `compose down` leaves both behind; they must not keep the project alive.
+	if err := engine.Destroy(ctx, spec, DestroyOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	status, err = engine.Status(ctx, spec, StatusOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.Exists || len(status.Drift) != 0 {
+		t.Errorf("after destroy: want gone without drift, got %+v", status)
+	}
+}
+
+func TestEngine_resourcesWithoutKeyLabel(t *testing.T) {
+	t.Parallel()
+	engine, conn := newTestEngine(t)
+	name := fmt.Sprintf("tfdc-nokey-%d", time.Now().UnixNano())
+
+	// Nothing has the declared names. The network name is an ID prefix of
+	// another network, which NetworkInspect also matches.
+	otherID := createNetwork(t, conn, name+"-other", nil)
+	missing := resourceSpec(t, name, otherID[:32], name+"-data")
+	status, err := engine.Status(t.Context(), missing, StatusOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"network " + otherID[:32] + " is missing", "volume " + name + "-data is missing"}
+	if status.Exists || !slices.Equal(status.Drift, want) {
+		t.Errorf("want %q and not existing, got %+v", want, status)
+	}
+
+	// Older compose wrote the project label only: that is the project's own.
+	labels := map[string]string{api.ProjectLabel: name}
+	for _, kind := range []string{"network", "volume"} {
+		spec := Spec{
+			Name:         name,
+			Compose:      fmt.Sprintf("%ss:\n  res:\n    name: %s-%s\n", kind, name, kind),
+			AllResources: true,
+			ProjectDir:   t.TempDir(),
+		}
+		if kind == "network" {
+			createNetwork(t, conn, name+"-network", labels)
+		} else {
+			createVolume(t, conn, name+"-volume", labels)
+		}
+		status, err := engine.Status(t.Context(), spec, StatusOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !status.Exists || len(status.Drift) != 0 {
+			t.Errorf("%s with project label: want in sync, got %+v", kind, status)
+		}
+	}
 }

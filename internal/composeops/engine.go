@@ -12,6 +12,7 @@ import (
 
 	"github.com/compose-spec/compose-go/v2/dotenv"
 	"github.com/compose-spec/compose-go/v2/types"
+	cerrdefs "github.com/containerd/errdefs"
 	"github.com/docker/cli/cli/command"
 	"github.com/docker/cli/cli/flags"
 	"github.com/docker/compose/v5/pkg/api"
@@ -184,22 +185,48 @@ func (e *Engine) Status(ctx context.Context, spec Spec, opts StatusOptions) (Sta
 		if network.External {
 			continue
 		}
-		if _, ok := networks[key]; !ok {
+		if _, ok := networks[key]; ok {
+			status.Exists = true
+			continue
+		}
+		// Compose also reuses a network that only matches by name.
+		labels, found, err := e.networkLabels(ctx, network.Name)
+		if err != nil {
+			return Status{}, err
+		}
+		if !found {
 			status.Drift = append(status.Drift, fmt.Sprintf("network %s is missing", network.Name))
 			continue
 		}
-		status.Exists = true
+		// A name match alone does not make the project exist: `compose down`
+		// leaves unlabelled resources behind.
+		if labels[api.ProjectLabel] == spec.Name {
+			status.Exists = true
+		}
 	}
 	for _, key := range project.VolumeNames() {
 		volume := project.Volumes[key]
 		if volume.External {
 			continue
 		}
-		if _, ok := volumes[key]; !ok {
+		if _, ok := volumes[key]; ok {
+			status.Exists = true
+			continue
+		}
+		// Compose also reuses a volume that only matches by name.
+		labels, found, err := e.volumeLabels(ctx, volume.Name)
+		if err != nil {
+			return Status{}, err
+		}
+		if !found {
 			status.Drift = append(status.Drift, fmt.Sprintf("volume %s is missing", volume.Name))
 			continue
 		}
-		status.Exists = true
+		// A name match alone does not make the project exist: `compose down`
+		// leaves unlabelled resources behind.
+		if labels[api.ProjectLabel] == spec.Name {
+			status.Exists = true
+		}
 	}
 	if !status.Exists {
 		return status, nil
@@ -286,6 +313,33 @@ func (e *Engine) projectVolumes(ctx context.Context, project string) (map[string
 		}
 	}
 	return keys, nil
+}
+
+// networkLabels looks a network up by name and returns its labels.
+func (e *Engine) networkLabels(ctx context.Context, name string) (map[string]string, bool, error) {
+	res, err := e.conn.Docker.NetworkInspect(ctx, name, client.NetworkInspectOptions{})
+	switch {
+	case cerrdefs.IsNotFound(err):
+		return nil, false, nil
+	case err != nil:
+		return nil, false, fmt.Errorf("inspecting network %s: %w", name, err)
+	// NetworkInspect also matches ID prefixes.
+	case res.Network.Name != name:
+		return nil, false, nil
+	}
+	return res.Network.Labels, true, nil
+}
+
+// volumeLabels looks a volume up by name and returns its labels.
+func (e *Engine) volumeLabels(ctx context.Context, name string) (map[string]string, bool, error) {
+	res, err := e.conn.Docker.VolumeInspect(ctx, name, client.VolumeInspectOptions{})
+	switch {
+	case cerrdefs.IsNotFound(err):
+		return nil, false, nil
+	case err != nil:
+		return nil, false, fmt.Errorf("inspecting volume %s: %w", name, err)
+	}
+	return res.Volume.Labels, true, nil
 }
 
 func (e *Engine) fileDrift(ctx context.Context, spec Spec) ([]string, error) {
