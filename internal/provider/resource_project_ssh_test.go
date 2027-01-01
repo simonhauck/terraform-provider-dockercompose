@@ -47,6 +47,7 @@ resource "dockercompose_project" "test" {
     services = {
       app = {
         image   = "busybox:1.37"
+        init    = true
         command = ["sleep", "3600"]
       }
     }
@@ -61,7 +62,7 @@ resource "dockercompose_project" "test" {
 		"host_key":    config.StringVariable(srv.HostKey),
 	}
 
-	resource.Test(t, resource.TestCase{
+	resource.ParallelTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{

@@ -32,6 +32,9 @@ func newTestEngine(t *testing.T) (*Engine, *connection.Connection) {
 	return engine, conn
 }
 
+// engineSpec describes a small project. Test services set init, because
+// without it the command runs as PID 1 and ignores SIGTERM, so every
+// stop waits out the 10s timeout.
 func engineSpec(t *testing.T) Spec {
 	name := fmt.Sprintf("tfdc-engine-%d", time.Now().UnixNano())
 	return Spec{
@@ -40,6 +43,7 @@ func engineSpec(t *testing.T) Spec {
 services:
   app:
     image: busybox:1.37
+    init: true
     command: ["sh", "-c", "echo $$GREETING; sleep 3600"]
     environment:
       GREETING: ${GREETING}
@@ -56,6 +60,7 @@ services:
 }
 
 func TestEngine_lifecycle(t *testing.T) {
+	t.Parallel()
 	engine, conn := newTestEngine(t)
 	ctx := t.Context()
 	spec := engineSpec(t)
@@ -151,6 +156,7 @@ func TestEngine_lifecycle(t *testing.T) {
 }
 
 func TestEngine_networksOnlyLifecycle(t *testing.T) {
+	t.Parallel()
 	engine, conn := newTestEngine(t)
 	ctx := t.Context()
 	name := fmt.Sprintf("tfdc-networks-%d", time.Now().UnixNano())

@@ -35,6 +35,7 @@ func TestTracksTag(t *testing.T) {
 }
 
 func TestEngine_trackFloatingTags(t *testing.T) {
+	t.Parallel()
 	reg := registrytest.Start(t)
 	engine, conn := newTestEngine(t)
 	ctx := t.Context()
@@ -49,11 +50,13 @@ func TestEngine_trackFloatingTags(t *testing.T) {
 services:
   app:
     image: %[1]s
+    init: true
     command: ["sleep", "3600"]
     environment:
       GREETING: ${GREETING}
   worker:
     image: %[1]s
+    init: true
     command: ["sleep", "3600"]
 `, image),
 		Env:        map[string]string{"GREETING": "hello"},
