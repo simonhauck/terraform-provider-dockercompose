@@ -118,6 +118,7 @@ func TestE2E_projectLifecycle(t *testing.T) {
 		}
 		for _, want := range []string{
 			address + " will be updated in-place",
+			`"GREETING" = "hello" -> "changed"`,
 			"Plan: 0 to add, 1 to change, 0 to destroy.",
 		} {
 			if !strings.Contains(out, want) {

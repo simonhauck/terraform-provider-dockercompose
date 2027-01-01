@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/compose-spec/compose-go/v2/dotenv"
 	"github.com/compose-spec/compose-go/v2/types"
 	cerrdefs "github.com/containerd/errdefs"
 	"github.com/docker/cli/cli/command"
@@ -361,8 +360,7 @@ func (e *Engine) fileDrift(ctx context.Context, spec Spec) ([]string, error) {
 	case err != nil:
 		return nil, fmt.Errorf("reading %s: %w", spec.EnvPath(), err)
 	case !bytes.Equal(env, spec.EnvFile()):
-		// Never include the content: env holds sensitive values.
-		drift = append(drift, fmt.Sprintf("%s was modified (contents are sensitive)", spec.EnvPath()))
+		drift = append(drift, describeEnvChange(spec.EnvPath(), env, spec.Env))
 	}
 	return drift, nil
 }
@@ -418,7 +416,7 @@ func (e *Engine) Discover(ctx context.Context, name string) (Spec, error) {
 	case err != nil:
 		return Spec{}, fmt.Errorf("reading %s: %w", spec.EnvPath(), err)
 	default:
-		spec.Env, err = dotenv.UnmarshalBytesWithLookup(envContent, func(string) (string, bool) { return "", false })
+		spec.Env, err = parseEnvFile(envContent)
 		if err != nil {
 			return Spec{}, fmt.Errorf("parsing %s: %w", spec.EnvPath(), err)
 		}

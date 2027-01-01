@@ -37,13 +37,17 @@ resource "dockercompose_project" "inline" {
         restart = "unless-stopped"
         environment = {
           POSTGRES_PASSWORD = "$${DB_PASSWORD}"
+          TZ                = "$${TIMEZONE}"
         }
         volumes = ["./data:/var/lib/postgresql/data"]
       }
     }
   })
 
+  # Plans show TIMEZONE and hide DB_PASSWORD, because random_password marks its
+  # result as sensitive. Wrap other secrets in sensitive().
   env = {
+    TIMEZONE    = "Europe/Berlin"
     DB_PASSWORD = random_password.db.result
   }
 }
@@ -112,13 +116,15 @@ services:
 
 ### Required
 
-- `compose` (String) Compose file content. Use `file()`, `templatefile()` or `yamlencode({...})`. Relative paths resolve against `project_dir` on the Docker host. `${VAR}` references are interpolated from `env`, never from the environment of the machine running Terraform.
+- `compose` (String) Compose file content. Use `file()`, `templatefile()` or `yamlencode({...})`. Relative paths resolve against `project_dir` on the Docker host. `${VAR}` references are interpolated from `env`, never from the environment of the machine running Terraform. Put secrets in `env` and reference them here: a secret written directly into the compose content can appear in `drift`.
 - `name` (String) Compose project name. Changing it replaces the project.
 
 ### Optional
 
 - `all_resources` (Boolean) Include resources that no service uses, like `docker compose --all-resources up`. Set this to deploy compose files that only define networks or volumes. Defaults to `false`.
-- `env` (Map of String, Sensitive) Interpolation variables, the equivalent of a `.env` file. Stored in state and written to `project_dir/.env` with mode `0600`.
+- `env` (Map of String) Interpolation variables, the equivalent of a `.env` file. Stored in state and written to `project_dir/.env` with mode `0600`.
+
+  Plans show changed values, except those that Terraform knows are sensitive, and strings built from them. Wrap other secrets in `sensitive()`, for example `API_TOKEN = sensitive(var.api_token)` if the variable is not declared with `sensitive = true`. Pass secrets to containers through `environment` in the compose file: values used elsewhere, for example in `command`, can appear in error messages.
 - `profiles` (List of String) Compose profiles to enable.
 - `project_dir` (String) Absolute project directory on the Docker host. Defaults to `/opt/dockercompose/<name>`. The compose file and `.env` are mirrored here when `write_files` is set, so `docker compose` works on the host.
 - `remove_orphans` (Boolean) Remove containers of services no longer in the compose file. Defaults to `true`.
@@ -131,7 +137,7 @@ services:
 ### Read-Only
 
 - `config_hash` (String) Hash of the inputs that define the deployment. After a refresh that found drift, it starts with `drifted:` and briefly names the differences; `drift` holds the details. After a failed apply it is `failed: last apply` until an apply succeeds, so the next plan tries again.
-- `drift` (String) Details of the differences found during the last refresh, including a diff of a changed `compose.yaml`. Empty when the project is in sync. Drift makes the next plan propose an update.
+- `drift` (String) Details of the differences found during the last refresh, including a diff of a changed `compose.yaml` and the names of changed variables in `.env`. Empty when the project is in sync. Drift makes the next plan propose an update.
 - `id` (String) The project name.
 - `services` (Map of String) State of each service's containers, for example `running` or `exited (0)`.
 
@@ -150,3 +156,7 @@ Import reads the compose content and env back from the files mirrored into
 `project_dir`, so the project must have been deployed with `write_files`
 enabled. A project that has no containers, such as a networks-only project,
 cannot be imported yet because discovery relies on container labels.
+
+The files do not say which values are secret. Until the first apply after the
+import, `terraform state show` prints all imported `env` values. Plans already
+hide the values that the configuration marks as sensitive.

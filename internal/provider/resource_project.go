@@ -101,7 +101,8 @@ func (r *projectResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 			"compose": schema.StringAttribute{
 				MarkdownDescription: "Compose file content. Use `file()`, `templatefile()` or `yamlencode({...})`. " +
 					"Relative paths resolve against `project_dir` on the Docker host. " +
-					"`${VAR}` references are interpolated from `env`, never from the environment of the machine running Terraform.",
+					"`${VAR}` references are interpolated from `env`, never from the environment of the machine running Terraform. " +
+					"Put secrets in `env` and reference them here: a secret written directly into the compose content can appear in `drift`.",
 				Required: true,
 			},
 			"all_resources": schema.BoolAttribute{
@@ -112,10 +113,13 @@ func (r *projectResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 				Default:  booldefault.StaticBool(false),
 			},
 			"env": schema.MapAttribute{
-				MarkdownDescription: "Interpolation variables, the equivalent of a `.env` file. Stored in state and written to `project_dir/.env` with mode `0600`.",
-				ElementType:         types.StringType,
-				Optional:            true,
-				Sensitive:           true,
+				MarkdownDescription: "Interpolation variables, the equivalent of a `.env` file. Stored in state and written to `project_dir/.env` with mode `0600`.\n\n" +
+					"  Plans show changed values, except those that Terraform knows are sensitive, and strings built from them. " +
+					"Wrap other secrets in `sensitive()`, for example `API_TOKEN = sensitive(var.api_token)` if the variable is not declared with `sensitive = true`. " +
+					"Pass secrets to containers through `environment` in the compose file: " +
+					"values used elsewhere, for example in `command`, can appear in error messages.",
+				ElementType: types.StringType,
+				Optional:    true,
 			},
 			"profiles": schema.ListAttribute{
 				MarkdownDescription: "Compose profiles to enable.",
@@ -178,7 +182,7 @@ func (r *projectResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 				Computed:            true,
 			},
 			"drift": schema.StringAttribute{
-				MarkdownDescription: "Details of the differences found during the last refresh, including a diff of a changed `compose.yaml`. " +
+				MarkdownDescription: "Details of the differences found during the last refresh, including a diff of a changed `compose.yaml` and the names of changed variables in `.env`. " +
 					"Empty when the project is in sync. Drift makes the next plan propose an update.",
 				Computed:      true,
 				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
