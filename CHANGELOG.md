@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.3.0](https://github.com/simonhauck/terraform-provider-dockercompose/compare/v0.2.0...v0.3.0) (2027-01-01)
+
+
+### Features
+
+* follow floating image tags with track_floating_tags ([#17](https://github.com/simonhauck/terraform-provider-dockercompose/issues/17)) ([4b8700b](https://github.com/simonhauck/terraform-provider-dockercompose/commit/4b8700bc55c00549802adcb502cf63f3c66aa199))
+
+
+### Bug Fixes
+
+* plan a failed update again ([#18](https://github.com/simonhauck/terraform-provider-dockercompose/issues/18)) ([3bab98c](https://github.com/simonhauck/terraform-provider-dockercompose/commit/3bab98cdc371643a4ffa1378012c8505a34f7755))
+
 ## [0.2.0](https://github.com/simonhauck/terraform-provider-dockercompose/compare/v0.1.0...v0.2.0) (2026-11-22)
 
 
